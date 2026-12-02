@@ -55,3 +55,4 @@ cases:
   - 46-unwatch-all
   - 47-watch-a-feature
   - 48-watch-feature-alert
+  - 49-person-only-steps-undecided

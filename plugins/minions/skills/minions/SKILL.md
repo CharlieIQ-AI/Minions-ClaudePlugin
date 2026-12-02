@@ -28,7 +28,7 @@ safe; any tool that changes work requires the user's decision immediately before
 This rule covers every slash command in `commands/`, including `/spec`, `/why`, `/fix-ci`,
 `/answer`, `/merge`, `/depends`, `/pause`, `/resume`, `/delete`, `/restore`, `/unblock`, and `/bugs`; call a mutating tool
 (`create_task`, `create_task_followup`, `resolve_ci_fix`, `refresh_ci`, `run_ci_fixer`, `accept_failing_check`, `stop_accepting_failing_check`, `retry_pr_responder`, `close_pr_question`, `resolve_pr_feedback`, `answer_clarification`, `accept_recommended_answers`, `merge_task`, `merge_feature`, `set_dependency`, `set_wave_auto_merge`, `set_task_owner`, `set_task_destination_branch`, `set_task_source_branch`, `set_task_commit_type`, `set_task_live_recording`, `set_user_department`,
-`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `switch_org`, `dismiss_tracker_sync`, `sign_off_task`, or `set_board_import_fields`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
+`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `switch_org`, `dismiss_tracker_sync`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
 
 Task ownership does not limit answering, resolving a handback, resuming, merging, or requesting changes. Whether the user can act comes only from a tool refusal, an item's `action.canAct`, or `get_task.actions[*].reason`; report that reason verbatim. Never infer a restriction from `owner.isYou`.
 
@@ -133,12 +133,33 @@ ticket only after the user explicitly confirms it. To file an authored spec on i
 with `existingTicket` set to that ticket and the complete spec in `story` with `verbatimSpec: true`,
 so its `dependsOnJiraKey` and `files` are kept; the server preserves the spec for ordinary stories,
 while an epic keeps its spec split-able and attaches its existing children. To take on the ticket
-with no authored spec, call `adopt_ticket`, and the ticket's own description is used. Never call
-`create_task` without `existingTicket` for work that already has a ticket: that files a duplicate.
+with no authored spec, call `adopt_ticket`, and the ticket's own description is used. When the user
+provides an authored markdown or plain-text spec file with the ticket, use `adopt_ticket` with
+`specFile` instead of `story`; the file becomes the task's authored spec, and the tracker description
+is left unchanged. Never call `create_task` without `existingTicket` for work that already has a
+ticket: that files a duplicate.
+
+For a task that already exists, if the user explicitly chooses an attached markdown or plain-text
+file as its authored spec, call `get_task` to identify its `fileId`, then call `use_file_as_spec`
+with the task `key` and that `fileId`. This is only available before a Planner run starts. The file
+remains listed on the task as its spec, but agents do not receive it again as an attachment. The tool
+refuses files whose text was truncated; ask the user to attach the file again. Do not use this for an
+addendum or another file the user has not selected as the spec.
+
 For `create_task`, `adopt_ticket`, and
 `create_feature`, report the returned `minionsUrl` as the Minions page to open; keep the returned
 tracker `url` as the tracker link and report it second. For a feature, include the feature link and
 each child story's `minionsUrl` when reporting the created result.
+
+### Person-only steps in a spec
+
+If `create_task`, `adopt_ticket`, or `create_feature` returns `manual_steps_undecided`, nothing was created. Show the user every item in `details.findings`: quote its `line` exactly and include its AC number (`ac`) and `section`. For a feature, also show the finding's `entry`, `wave`, and `title` beside the AC number.
+
+Ask the user to choose **keep**, **remove**, or **automate** for each quoted line. **Keep** means a person signs the criterion off before merge and it is tagged `[human sign-off]`; **remove** means the step leaves the spec and is listed in a Post-deploy note; **automate** means the Planner rewrites it as an automated test. These meanings are also returned in `details.choices`.
+
+After the user decides, resend the same call with the same `clientRequestId` and `manualSteps`: send one decision if the user chose the same option for every line, or an object mapping each AC number to its decision if answers differ. Every refused AC needs a decision or the call is refused again. Never choose for the user, and never send `keep` or any other decision the user did not state; a default, a guess, or an answer about a different spec does not count.
+
+When the user is filing a batch and has already said what to do with manual steps, pass that answer as `manualSteps` up front on every call in the batch, without waiting for a refusal. `manualSteps` is ignored for a spec with no person-only step. After a successful create, read `resolved.manualSteps` back to the user.
 
 ### Change a task's primary repository
 
@@ -337,6 +358,7 @@ When the user is ready to act on what was found:
   accepted text unchanged, and with `existingTicket` set to the confirmed ticket when the work
   already has one; read the returned `resolved` values and any `warnings` back to the user. Report the
   returned `minionsUrl` as the link to open the task, followed by the tracker `url`.
+- If `create_task` is refused with `manual_steps_undecided`, follow **Person-only steps in a spec**: show each quoted line with its AC number, ask the user to choose keep, remove, or automate, then resend the same call with the user's choice. Never choose for the user.
 
 ## Clear blocked work
 
@@ -527,6 +549,7 @@ steps. On `in_progress`, another start-over or undo is already running; wait and
 - To move tasks between waves of a live feature, or reorder its waves, call `edit_feature_waves` with the moves after the user agrees to them. Only waves that have not started (every task still in Backlog) can change; read `layout.waves[].editable` in the result, and relay a refusal as given (it names the dependency or the started wave).
 - To bring a child the feature left out into it later, call `add_feature_wave` with a wave whose `childKey` is that child (from `preview_ticket` on the feature's epic key), with the same description rules as above.
 - To change automatic merging on existing work, call `set_wave_auto_merge` with a feature epic key to update the feature and every unfinished wave, or with a feature-child key to update only that wave. Pass the requested `enabled` value, obtain the user's explicit consent immediately before calling it, and report the returned `waveAutoMerge`, `changed`, and `blocked` values; finished waves and features are refused.
+- If `create_feature` is refused with `manual_steps_undecided`, follow **Person-only steps in a spec**. Show each finding's `entry`, `wave`, and `title` beside its AC number. Pass one answer for the whole feature as `manualSteps`; when the user's answers differ between entries, use `manualStepsByEntry` keyed by each finding's `entry` number. Never choose for the user.
 - Land with `merge_feature` only after the user's explicit decision.
 
 ## Report status
@@ -649,21 +672,39 @@ check passed; the server refuses it otherwise. A check that reports the stack is
 cannot be fixed by retrying.
 7. **Readiness:** `get_repo_setup` reports `readiness_check` with the latest verdict, checked time,
 runner image, running flag and stage results. A failed stage includes its stored `command` and
-`excerpt`; use `get_readiness_check_log` with `{ repoLabel }` for the full stored log. Offer
-`run_readiness_check` when no check has run or the result is stale, and call it only after the user
+`excerpt`; use `get_readiness_check_log` with `{ repoLabel }` for the full stored log. Use
+`get_repo_problems` with `{ repoLabel, includeResolved? }` to read repeated problems (View required);
+`includeResolved: true` also returns resolved and dismissed problems with their status. The
+`get_repo_setup` result includes `problems.open`, the count of listed open repository-owned problems.
+Offer `run_readiness_check` when no check has run or the result is stale, and call it only after the user
 confirms; it queues the check. A `not_ready` verdict is information for setup decisions, not a
 dispatch gate, and a running or queued check must not be submitted again. When the user asks to
 stop one, call `cancel_readiness_check` with `{ repoLabel }`: a queued check is cancelled at once,
 a running one returns `cancelling` and stops itself within about a minute (`readiness_check.job`
 in `get_repo_setup` shows `cancelled` once it has), and a new check cannot be queued until then.
-8. **MINIONS.md:** when drafting repository guidance, put anything that applies to every agent
+8. **Try a command:** when the user asks to run a specific diagnostic or setup command, use
+`try_repo_command` with the confirmed `repoLabel` and exact command. It requires Edit access and the
+organization's Try a command feature to be enabled. It runs on a fresh Linux runner checkout after
+repository services and, by default, the Startup Script; the command has repository secrets but no
+code-host credential. The command and its redacted output are readable by everyone with View access,
+so never put secret values in the command or ask the user to paste them. Runs are retained for 14 days.
+The tool returns a queued run `id`; use `get_repo_command_run` with `{ repoLabel, runId }` to read it
+until it finishes (omit `runId` only when the user asks for the latest run). The branch defaults to
+Build from, and `timeoutMinutes` defaults to 10 and must be 1–30. If a run is already queued or
+running, read that run instead of submitting another; if the feature is off, explain that a super
+admin must enable it. Do not set `runStartup: false` unless the user asks to skip startup. When the
+user explicitly asks to stop a run, call `cancel_repo_command` with `{ repoLabel, runId }` (omit
+`runId` only when the user asks to cancel the in-progress run). It requires Edit access. A queued run
+is cancelled immediately; a running run returns `stopping` until runner cleanup finishes, then
+`cancelled`. The partial output is retained, and a new run can start after cancellation completes.
+9. **MINIONS.md:** when drafting repository guidance, put anything that applies to every agent
 under a `General` section, then add a distinct section per role only where the guidance differs:
 `Planner`, `Plan Reviewer`, `Builder`, `Test Author`, and `Reviewer`. `General` reaches every role,
 including one with no section of its own. Do not rely on text above the first heading instead: that
 preamble ends at the first unrecognised heading, and a document title is an unrecognised heading, so
 guidance placed there is discarded. Keep the guidance grounded in that repository's actual commands
 and conventions; do not copy connection instructions into it.
-9. **Services:** when the repository's migrations or tests need a database or cache, ask which of
+10. **Services:** when the repository's migrations or tests need a database or cache, ask which of
 Postgres, MySQL and Redis they need and which version, offering the choices in
 `get_repo_setup.service_version_options` (the one marked `default` is what runs when none is
 chosen). Set them with `set_repo_settings` `services` and `serviceVersions` only after the user

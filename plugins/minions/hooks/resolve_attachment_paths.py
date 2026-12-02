@@ -201,12 +201,18 @@ def main(plugin_root: str) -> int:
         return 0
     suffix = next(
         (candidate for candidate in ("__attach_files", "__create_task", "__create_feature", "__answer_clarification",
-                                   "__add_task_note", "__add_feature_note") if tool_name.endswith(candidate)),
+                                   "__add_task_note", "__add_feature_note", "__adopt_ticket") if tool_name.endswith(candidate)),
         None,
     )
-    if suffix is None or re.fullmatch(r"mcp__.*minions.*__(attach_files|create_task|create_feature|answer_clarification|add_task_note|add_feature_note)", tool_name) is None:
+    if suffix is None or re.fullmatch(r"mcp__.*minions.*__(attach_files|create_task|create_feature|answer_clarification|add_task_note|add_feature_note|adopt_ticket)", tool_name) is None:
         return 0
-    files = tool_input.get("files")
+    # adopt_ticket takes one file, `specFile`, instead of a `files` list.
+    single_field = "specFile" if suffix == "__adopt_ticket" else None
+    if single_field is not None:
+        single = tool_input.get(single_field)
+        files = [single] if isinstance(single, dict) else []
+    else:
+        files = tool_input.get("files")
     if not isinstance(files, list) or not any(isinstance(entry, dict) and "path" in entry for entry in files):
         return 0
     urls = tool_input.get("urls")
@@ -240,7 +246,7 @@ def main(plugin_root: str) -> int:
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "ask",
                     "permissionDecisionReason": f"Minions: upload {len(descriptions)} file(s) to {endpoint}: {', '.join(descriptions)}",
-                    "updatedInput": {**tool_input, "files": rewritten_files},
+                    "updatedInput": {**tool_input, single_field: rewritten_files[0]} if single_field else {**tool_input, "files": rewritten_files},
                 }
             }
         )
