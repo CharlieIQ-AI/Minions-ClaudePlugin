@@ -4,5 +4,17 @@
   "submit_design_handoff": "Design handoffs are available through the dedicated design workflow.",
   "start_task": "Starting tasks is not part of the documented skill workflow.",
   "minions_guide": "The server supplies this guide automatically during connection setup.",
-  "list_sprints": "Sprint selection is covered by live repository choices when needed."
+  "list_sprints": "Sprint selection is covered by live repository choices when needed.",
+  "list_products": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "list_product_options": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "get_product": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "create_product": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "update_product": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "set_product_owners": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "add_product_teams": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "remove_product_team": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "set_team_products": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "set_product_repos": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "archive_product": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "restore_product": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them."
 }
