@@ -715,11 +715,17 @@ preamble ends at the first unrecognised heading, and a document title is an unre
 guidance placed there is discarded. Keep the guidance grounded in that repository's actual commands
 and conventions; do not copy connection instructions into it.
 10. **Services:** when the repository's migrations or tests need a database or cache, ask which of
-Postgres, MySQL and Redis they need and which version, offering the choices in
-`get_repo_setup.service_version_options` (the one marked `default` is what runs when none is
-chosen). Set them with `set_repo_settings` `services` and `serviceVersions` only after the user
-confirms. Every run starts each service empty, with an `app` database and the `minions`/`minions`
-login on 127.0.0.1, so the schema and any test data must come from the repository: put its migrate
+Postgres, MySQL, Redis, MongoDB and SQL Server (`mssql`) they need and which version, offering the
+choices in `get_repo_setup.service_version_options` (the one marked `default` is what runs when none
+is chosen). First show `get_repo_setup.service_suggestions.items` that are not `dismissed` and not
+already enabled: each names a service, often a version, and the files that suggest it. Set them with
+`set_repo_settings` `services` and `serviceVersions` only after the user confirms. For SQL Server,
+ask which databases the code expects and whether a .NET connection string should point at one, and
+set them with `serviceOptions` (`{"mssql": {"databases": [{"name", "connectionStringKey"}]}}`);
+SQL Server takes a SQL login only (no Windows Integrated Security) and runs only on the Node + SQL
+Server stack: set `stackLabel` to that label (`list_stack_labels`) as well. Every run starts each service
+empty, with an `app` database (or the listed SQL Server databases) and the `minions` login on
+127.0.0.1, so the schema and any test data must come from the repository: put its migrate
 and seed commands in the Startup Script with `set_repo_scripts` (for example
 `npx prisma migrate deploy && npx prisma db seed`, or `bin/rails db:prepare`). Variables the
 Startup Script exports do not reach later commands, so a framework that reads its own names
