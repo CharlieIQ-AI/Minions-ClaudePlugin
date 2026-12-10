@@ -27,7 +27,7 @@ pause, or delete anything without the user's explicit decision. Reading status a
 safe; any tool that changes work requires the user's decision immediately before the action.
 This rule covers every slash command in `commands/`, including `/spec`, `/why`, `/fix-ci`,
 `/answer`, `/merge`, `/depends`, `/pause`, `/resume`, `/delete`, `/restore`, `/unblock`, and `/bugs`; call a mutating tool
-(`create_task`, `create_task_followup`, `resolve_ci_fix`, `refresh_ci`, `run_ci_fixer`, `accept_failing_check`, `stop_accepting_failing_check`, `retry_pr_responder`, `close_pr_question`, `resolve_pr_feedback`, `answer_clarification`, `accept_recommended_answers`, `merge_task`, `merge_feature`, `set_dependency`, `set_wave_auto_merge`, `set_task_owner`, `set_task_destination_branch`, `set_task_source_branch`, `set_task_commit_type`, `set_task_live_recording`, `set_task_no_tests`, `set_user_department`,
+(`create_task`, `create_task_followup`, `resolve_ci_fix`, `refresh_ci`, `run_ci_fixer`, `accept_failing_check`, `stop_accepting_failing_check`, `retry_pr_responder`, `close_pr_question`, `resolve_pr_feedback`, `answer_clarification`, `accept_recommended_answers`, `merge_task`, `merge_feature`, `rebuild_task_on_destination`, `rebuild_feature_on_destination`, `set_dependency`, `set_wave_auto_merge`, `set_task_owner`, `set_task_destination_branch`, `set_task_source_branch`, `set_task_commit_type`, `set_task_live_recording`, `set_task_no_tests`, `set_user_department`,
 `pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `switch_org`, `dismiss_tracker_sync`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
 
 Task ownership does not limit answering, resolving a handback, resuming, merging, or requesting changes. Whether the user can act comes only from a tool refusal, an item's `action.canAct`, or `get_task.actions[*].reason`; report that reason verbatim. Never infer a restriction from `owner.isYou`.
@@ -195,8 +195,11 @@ whose destination is the feature branch. Report the result or the refusal as ret
 When the user explicitly names a new **Build from** branch for a task, call
 `set_task_source_branch` with the task `key`, `buildFromBranch`, and, on a multi-repo task, the
 `repoLabel` to change (it defaults to the primary repository). The branch must be one the
-repository tracks (`list_repos` `branches`). It is refused once that repository has a task branch or
-pull request, from Ready to Merge onward, and for a feature child. Report the result or the
+repository tracks (`list_repos` `branches`). It is refused from Ready to Merge onward and for a
+feature child. Once that repository has a task branch, changing Build from is a rebuild: only the
+task's own commits move onto the new branch and the pull request's branch is replaced. The call is
+refused with that explanation until you pass `rebuild: true`; tell the user and ask before resending
+it with `rebuild: true`. A queued rebuild returns `rebuilding: true`. Report the result or the
 refusal as returned.
 
 ### Change a task's commit type
@@ -391,6 +394,8 @@ Call `list_blockers` and inspect the live task state. If a named ticket is not i
 | Proposed feature split that should remain one task | `keep_single_task` — call it when the user rejects the breakdown |
 | Task in a feature found too large for one build (a child split handback) | Show `handback.childSplit.waves` (each proposed task's title and acceptance criteria), ask the user, then call `resolve_child_split` with `decision` `"accept"` to split it or `"keep"` to keep it as one ticket. `resolve_handback` refuses this blocker |
 | Merge Problem | `merge_task`, but only after the underlying cause is fixed |
+| Merge Problem from a conflict with Merge into while the task builds from another branch, or a feature's task whose move onto its rebuilt feature branch failed (`get_task` `actions.rebuildOnDestination` allowed) | `rebuild_task_on_destination` — moves only the task's own commits onto the branch, replaces the pull request's branch and sends the task back to review; pass `include` only for merged branches the user wants carried along |
+| Feature blocked by a conflict with its Merge into branch while it builds from another branch (`get_feature` `actions.rebuildOnDestination` allowed) | `rebuild_feature_on_destination` — replays the feature's own commits onto Merge into, replaces the feature branch, then moves its open tasks' branches onto it |
 | Rework requested by review | `request_changes` |
 | Feature review needs another attempt | `retry_feature_review` |
 | A task should stop for now | `pause_task` |
