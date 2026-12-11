@@ -540,9 +540,9 @@ feature. Explain the two `reset_task` modes and ask which one they want:
 - `plan` (default): discard Minions' plan and learned state while keeping the branch and pull request.
 - `everything`: also close an open pull request unmerged and clear the branch and pull-request fields.
 
-Start over re-reads the tracker's current title, description and `repo-*` labels and shows a preview
-of title or repo changes before confirmation. If the labels name different repos, `plan` is refused:
-choose `everything` to move the task to those repos.
+Start over re-reads only the tracker's current title and description and shows a title preview before
+confirmation. It preserves the task's repositories, primary, roles, order and branches regardless of
+the tracker's `repo-*` labels. To change a task's repositories, use `change_task_repository`.
 
 Ask whether to resume `now` (Planning) or `later` (Backlog, paused), and obtain the user's explicit
 confirmation before calling `reset_task` with the chosen `mode`, `resume`, and optional `note`. Do not
