@@ -10,7 +10,7 @@ Never put a credential in a prompt or transcript.
 
 The plugin installs a `minions` MCP server connection for Claude Code, the `minions` skill
 (`skills/minions/SKILL.md` — filing work, clearing blocked work, reporting status, diagnosing runs,
-setting up a repository), plus SessionStart version-check and PreToolUse secret-reference and local-attachment upload hooks in `hooks/hooks.json`, the task watch (PostToolUse and SessionStart hooks in `hooks/hooks.json` and a background monitor in `monitors/monitors.json`), and twenty slash commands:
+setting up a repository), plus SessionStart version-check and PreToolUse secret-reference and local-attachment upload hooks and the seed file upload hook (Pre- and PostToolUse on `add_service_seed`) in `hooks/hooks.json`, the task watch (PostToolUse and SessionStart hooks in `hooks/hooks.json` and a background monitor in `monitors/monitors.json`), and twenty slash commands:
 
 - `/task` — File a work request with Minions
 - `/unblock` — Review and unblock Minions work
@@ -33,6 +33,16 @@ setting up a repository), plus SessionStart version-check and PreToolUse secret-
 - `/bugs` — List open Minions bugs
 - `/org` — Show or switch the organization this Minions connection works in.
 - `/mcp-servers` — Manage the MCP servers Minions agents can use.
+
+## Seed files
+
+`add_service_seed` with a local `path` uploads a database dump or SQL script for a repository's
+pipeline service (up to 1 GB). `hooks/resolve_seed_upload.py` hashes the file in one streaming pass
+and asks you before anything is sent; Minions then hands back an upload URL over your
+authenticated MCP connection, after checking you have Edit on the repository, and the hook streams
+the file to it with curl (up to about 14 minutes). The URL never reaches the conversation. Claude
+then calls `add_service_seed` once more with the `confirmWith` it is given, and Minions checks the
+file's size, checksum and format before adding it.
 
 ## Watching tasks
 

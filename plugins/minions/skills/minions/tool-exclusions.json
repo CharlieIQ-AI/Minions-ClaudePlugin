@@ -15,6 +15,7 @@
   "remove_product_team": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
   "set_team_products": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
   "set_product_repos": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
+  "set_product_boards": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
   "archive_product": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them.",
   "restore_product": "Products are managed from the web app's Products pages; the server's guide describes these tools for callers who need them."
 }

@@ -27,8 +27,8 @@ pause, or delete anything without the user's explicit decision. Reading status a
 safe; any tool that changes work requires the user's decision immediately before the action.
 This rule covers every slash command in `commands/`, including `/spec`, `/why`, `/fix-ci`,
 `/answer`, `/merge`, `/depends`, `/pause`, `/resume`, `/delete`, `/restore`, `/unblock`, and `/bugs`; call a mutating tool
-(`create_task`, `create_task_followup`, `resolve_ci_fix`, `refresh_ci`, `run_ci_fixer`, `accept_failing_check`, `stop_accepting_failing_check`, `retry_pr_responder`, `close_pr_question`, `resolve_pr_feedback`, `answer_clarification`, `accept_recommended_answers`, `merge_task`, `merge_feature`, `rebuild_task_on_destination`, `rebuild_feature_on_destination`, `set_dependency`, `set_wave_auto_merge`, `set_task_owner`, `set_task_destination_branch`, `set_task_source_branch`, `set_task_commit_type`, `set_task_live_recording`, `set_task_no_tests`, `set_user_department`,
-`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `switch_org`, `dismiss_tracker_sync`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
+(`create_task`, `create_task_followup`, `resolve_ci_fix`, `refresh_ci`, `run_ci_fixer`, `accept_failing_check`, `stop_accepting_failing_check`, `retry_pr_responder`, `close_pr_question`, `resolve_pr_feedback`, `answer_clarification`, `accept_recommended_answers`, `merge_task`, `merge_feature`, `rebuild_task_on_destination`, `rebuild_feature_on_destination`, `set_dependency`, `set_wave_auto_merge`, `set_task_owner`, `set_task_destination_branch`, `set_task_source_branch`, `set_task_commit_type`, `set_task_type`, `set_task_live_recording`, `set_task_no_tests`, `set_user_department`,
+`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `remove_draft`, `switch_org`, `dismiss_tracker_sync`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
 
 Task ownership does not limit answering, resolving a handback, resuming, merging, or requesting changes. Whether the user can act comes only from a tool refusal, an item's `action.canAct`, or `get_task.actions[*].reason`; report that reason verbatim. Never infer a restriction from `owner.isYou`.
 
@@ -211,7 +211,24 @@ and `commitType`. `get_task` `commitType` shows the current type and whether a p
 once; report each one's result, including a title left alone because someone wrote it by hand. It
 is refused once the task is Done, while a merge is queued or running, on a combined wave member
 (change the lead task instead), and when none of the task's repositories uses a commit type.
-Changing the issue type in the tracker does not change a type a person chose.
+A ticket's issue type changed in the tracker, and read back by the pipeline, does not change a type a person chose; `set_task_type` does clear a chosen `feat` or `fix`, which only followed the type.
+
+### Change a task between Story and Bug
+
+When the user explicitly asks to make a task a Bug or a Story, call `set_task_type` with the task
+`key` and `type` (`story` or `bug`). The tracker ticket changes too: Jira and Azure DevOps change
+the issue or work item type, GitHub Projects, GitLab and ClickUp add or remove the `bug` label, and
+an internal or Bitbucket task changes only in Minions. A chosen `feat` or `fix` commit type is
+cleared so the new type decides the PR title; any other chosen type is kept. Asking for the type a
+task already has clears a chosen commit type that belongs to the other type (`fix` on a Story), as
+an earlier refused change leaves, even one the user chose on purpose, so never call it only to
+confirm the type a task has. If the tracker refuses (a GitHub issue whose own GitHub issue type
+is Bug cannot become a Story, for one), the task keeps its type and `tracker.refusedReason` says why;
+its commit type becomes the requested type's (`fix` for Bug, `feat` for Story) unless another chosen
+commit type is kept, which `warnings` says. Report the reason, the warnings, and each pull request's
+retitle result. It is refused
+for features, follow-ups, bug reports awaiting triage, Done or merged tasks, and while a merge is
+queued or running.
 
 ### Record a task's browser tests
 
@@ -325,6 +342,7 @@ is a bug, and especially when they have no access to the code themselves.
   visible `linkedWork` and `hiddenLinkedCount` without exposing keys or titles you cannot see.
   `list_research_threads` shows only each link's kind, key and title; read the thread with
   `get_research_thread` for their state and runs.
+- `rename_research_thread` sets a thread's title.
 - To have research investigate a tracker ticket that is not in Minions (a Jira, Azure DevOps,
   GitLab, GitHub Projects or ClickUp key or URL; a URL is best), pass it in `linkedKeys` or
   `set_research_linked_work`'s `add`. The agent reads its description, status and newest comments
@@ -397,6 +415,7 @@ Call `list_blockers` and inspect the live task state. If a named ticket is not i
 | Merge Problem from a conflict with Merge into while the task builds from another branch, or a feature's task whose move onto its rebuilt feature branch failed (`get_task` `actions.rebuildOnDestination` allowed) | `rebuild_task_on_destination` — moves only the task's own commits onto the branch, replaces the pull request's branch and sends the task back to review; pass `include` only for merged branches the user wants carried along |
 | Feature blocked by a conflict with its Merge into branch while it builds from another branch (`get_feature` `actions.rebuildOnDestination` allowed) | `rebuild_feature_on_destination` — replays the feature's own commits onto Merge into, replaces the feature branch, then moves its open tasks' branches onto it |
 | Rework requested by review | `request_changes` |
+| Mistaken review rework request before Minions acts | Check `get_task.changeRequest.withdrawable`; after the user confirms, call `withdraw_change_request` with the task `key` and optional `refinementId`. It works only for the newest unclaimed build, test or replan request and restores its prior status. |
 | Feature review needs another attempt | `retry_feature_review` |
 | A task should stop for now | `pause_task` |
 | A paused task should continue | `resume_task` |
@@ -484,7 +503,15 @@ keywords under Automation, right after those two settings.
 
 ### Create a follow-up from finished work
 
-When the user wants to continue work from a finished task, call `get_task` and check its live status. Explain that this creates a new linked task, the original remains unchanged, and the user's note is the request while the original plan, latest Reviewer verdict, and pull-request links are supplied to agents as background. Ask what still needs doing and obtain explicit confirmation before calling `create_task_followup` with the original `key` and the user's note. On success, report the returned `key`, `url`, and any `trackerWarnings`. Relay a refusal reason as returned; do not retry through `create_task` or `request_changes`.
+When the user wants to continue work from a finished task (Done) or a merged feature, call `get_task` or `get_feature` and check its live status. Explain that this creates a follow-up that builds from and merges into the branch the original merged into, the original's status is not changed, and the user's note is the request while the original plan, latest Reviewer verdict, and pull-request links are supplied to agents as background. Ask what still needs doing, and ask which ticket it should get: `comment` (no ticket of its own; every agent comment is posted on the original ticket tagged with its F-number), `child` (a sub-task of the original, or a child of the feature's epic; not offered on GitLab or Bitbucket boards) or `new` (a linked ticket); leave `ticket` out to use the repository's default. For a feature, ask which of its repositories it changes and pass them as `repos` (all, if the user does not say). Obtain explicit confirmation before calling `create_task_followup` with the original `key` (the task's own key or the feature's epic key, never a display key like "PAY-412 · F2"), the note, and the choices. On success, report the returned `displayKey`, `ticket`, `url`, and any `warnings` and `trackerWarnings`. Relay a refusal reason as returned; do not retry through `create_task` or `request_changes`.
+
+## Remove a draft
+
+A draft is a task or feature nobody has started. List them with `list_drafts` (`mine: true` for only
+the user's own), show each draft's `kind`, `title`, `step` and `creator`, and let the user pick one.
+Warn that removal is permanent: the draft and its attached files that nothing else uses are deleted
+and it cannot be restored, and its creator is notified when someone else removes it. Call
+`remove_draft` with `kind` and `id` only after the user explicitly agrees.
 
 ## Delete a task or feature
 
@@ -558,6 +585,7 @@ steps. On `in_progress`, another start-over or undo is already running; wait and
 - Pass `expectedPlanVersion` from the last `get_feature` on every `add_feature_wave`.
 - Before `add_feature_wave` on a board with custom fields, call `list_board_fields` and ask the user for every required field, then pass the answers as `customFields`; read `resolved.customFields` back to report the values applied.
 - For caller-authored features, use either `planDocument` or 1–24 `waves` entries; set each entry's `verbatimSpec` independently when its text must be preserved as written. Each entry is one task, a complete story; never split one story into several entries to build it faster. Give each entry a wave of its own unless the user asks for work to run at the same time; only then give those entries the same `wave` number (at most 4 per wave; give every entry a number or none): each runs on its own branch, and the next wave starts once they are all done. `add_feature_wave` and `convert_to_feature` take the same `wave` numbers. When the user's spec already lays out its waves and tasks ("## Wave 1" headings with "### Task: <title>" headings under them), pass it whole as `planDocument` with `verbatimSpec: true`: each task heading becomes a task in its wave, kept as written.
+- Each wave entry may carry `type` (`story` or `bug`); pass it only when the user says which a task is. A Bug wave gets the tracker's bug type and a `fix` PR title. Left out, `create_feature` and `add_feature_wave` read it from the entry's words, and `convert_to_feature` and child splits inherit the original task's type; never pass `type` with `childKey`. Read each created wave's `type` and `typeSource` back to the user, and relay a `fallback` warning: the board could not create a bug, so the wave is a Story titled `fix`.
 - Before filing caller-authored feature specs, run `check_feature_specs`; when adding waves to a live feature, pass its key as `featureKey` so its existing tasks are checked too. Show the person each finding's question and options, then pass their answers as `decisions` on each affected wave entry.
 - When feature-sized work already has a tracker ticket, call `preview_ticket` and confirm the ticket with the user, then call `create_feature` with `existingTicket` set to it: the ticket becomes the feature's epic, and no new epic is created. For an epic, ask which of `preview_ticket`'s `children` to include and whether any has its own spec. Give each included child an entry with its `childKey`, and the `wave` number the user wants it in (adopted children may share a wave like any other entry): omit `description` to use the child's own text, or pass the spec as `description` with `verbatimSpec: true`. Waves without `childKey` create new tickets. Tell the user about every key in the returned `untouchedChildren`: those children were left out of the feature.
 - For a feature across several repos, pass `create_feature` a `repos` array (1–10 entries, each with its own Merge into and Build from branches, the first writable entry the primary) instead of `repoId`, and give each wave the `repos` labels it changes; ask the user which repos each wave changes when it is not clear. A repo the user wants only read is an entry with `role: "context"` and only `buildFromBranch`: it stays read only for every wave, now and later (`get_feature` lists it in `readOnlyRepos`), so never name it in a wave's `repos`. With `existingTicket` on a GitHub issue, the issue's own repo must be the first repo the feature changes (its first writable entry). The result's `repos[]` gives each repo's `role`, and `readOnly: true` on the ones marked read only.
@@ -672,7 +700,7 @@ An environment is a named set of secrets a task can pick; its secrets are added 
 
 3. **Build Script:** treat the Build Script as a list of checks to run, not as an installer.
 Keep installation and verification separate when explaining setup.
-4. **Live environment:** when the organization feature is enabled and the organization has no Docker host, `create_live_env_host` asks for one (a name, size `medium` or `large`, disk in GB). It bills AWS and has no delete, so call it only after the user confirms; follow it with `list_live_env_hosts` until its status is `ready` (about ten minutes), and report a `failed` host's reason. A `limit_reached` refusal means the organization is at its host limit. Once a Docker host is registered, use `set_repo_settings.liveEnvironment` to choose whether tasks start the repository's compose file, its services, and its host. `get_repo_setup` reports the live-environment settings in effect. When `live_environment.file.state` is `present` or `invalid`, a committed `docker-minions.yml` is in charge of the compose file, services, exec service, setup script, kept paths and allowed test commands, so those are changed in the file and `set_repo_settings` refuses them; on/off, the host and `allowHostAccess` stay in `set_repo_settings`. Once a Docker host exists, offer `detect_live_env_settings` only after the user confirms; it queues a detection job. Then read `get_repo_setup.live_environment.detection`, show the proposal and warnings to the user, and apply it with `set_repo_settings.liveEnvironment` only when they agree. An `in_flight` refusal means a detection is already running.
+4. **Live environment:** when the organization feature is enabled and the organization has no Docker host, `create_live_env_host` asks for one (a name, size `medium` or `large`, disk in GB). It bills AWS and has no delete, so call it only after the user confirms; follow it with `list_live_env_hosts` until its status is `ready` (about ten minutes), and report a `failed` host's reason. A `limit_reached` refusal means the organization is at its host limit. Once a Docker host is registered, use `set_repo_settings.liveEnvironment` to choose whether tasks start the repository's compose file, its services, and its host. `get_repo_setup` reports the live-environment settings in effect. When `live_environment.file.state` is `present` or `invalid`, a committed `docker-minions.yml` is in charge of the compose file, services, exec service, setup script, kept paths and allowed test commands, so those are changed in the file and `set_repo_settings` refuses them; on/off, the host and `allowHostAccess` stay in `set_repo_settings`. Once a Docker host exists, offer `detect_live_env_settings` only after the user confirms; it queues a detection job. Then read `get_repo_setup.live_environment.detection`, show the proposal and warnings to the user, and apply it with `set_repo_settings.liveEnvironment` only when they agree. An `in_flight` refusal means a detection is already running. For screenshots of screens that render only inside the running app (Blazor, Razor Pages, server templates behind a sign-in), offer `detect_app_settings` after the user confirms: it queues a job that proposes the App start command, a seed script, a Playwright login script and the login path, then tries them. Read `get_repo_setup.appStart.detection` (the proposal and its `trial`), show them, and apply the fields the user accepts with `set_repo_settings` (`appStart`, `appSeedScript`, `appLoginScript`, `appLoginPath`). When `loginSeedable` is false the sign-in cannot be seeded; the repository settings page can file a development sign-in bypass task.
 
 5. **CI auto-fix:** read the live `auto_fix_ci` setting and `ci_fix_confirm_threshold`. Explain
 whether CI auto-fix is enabled, what threshold is configured for asking for confirmation, and that
@@ -734,8 +762,16 @@ empty, with an `app` database (or the listed SQL Server databases) and the `mini
 and seed commands in the Startup Script with `set_repo_scripts` (for example
 `npx prisma migrate deploy && npx prisma db seed`, or `bin/rails db:prepare`). Variables the
 Startup Script exports do not reach later commands, so a framework that reads its own names
-(Laravel's `DB_*`) needs them written to a file it loads, such as `.env`. Then offer
-`run_readiness_check` to confirm the services start and the startup script migrates.
+(Laravel's `DB_*`) needs them written to a file it loads, such as `.env`. A repository with no
+seed command of its own can have seed files instead (Postgres, MySQL, SQL Server): ask whether the
+user has a dump or SQL script, warn them that agents can read and quote the data (no production data
+they would not put in the repository), and add it with `add_service_seed` and `path` set to the local
+file; the plugin hashes and uploads it, then call `add_service_seed` again with the result's
+`confirmWith`. Dumps load before the Startup Script and `.sql` after it unless `timing` says
+otherwise. `get_repo_setup.serviceSeeds` lists them; `update_service_seed` changes a file's timing
+or order, `remove_service_seed` deletes one (confirm first), and `get_service_seed_download_url`
+returns a five-minute download link to give the user. Then offer `run_readiness_check` to confirm the services start, the seed files load and
+the startup script migrates.
 
 Report missing setup facts. Change a setting only through the tools named above, and only after the
 user confirms; point the user to the web application for any setting those tools do not cover.

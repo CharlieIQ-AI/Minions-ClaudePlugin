@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +36,7 @@ MIME_TYPES = {
 # Importing the sibling module must not leave bytecode in the user's plugin directory.
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_files import curl_path, deny, local_path  # noqa: E402
 from minions_endpoint import discover_endpoint  # noqa: E402
 
 
@@ -54,35 +54,6 @@ def attachment_endpoint(plugin_root: str, tool_name: str, cwd: object, suffix: s
         server=server,
         plugin_first=plugin_first,
     )
-
-
-def curl_path() -> str:
-    command = shutil.which("curl")
-    if command is None:
-        raise ValueError("curl is unavailable")
-    return command
-
-
-def deny(reason: str) -> None:
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }
-            }
-        )
-    )
-
-
-def local_path(value: str, cwd: object) -> Path:
-    expanded = os.path.expanduser(value)
-    if os.path.isabs(expanded):
-        return Path(expanded)
-    base = cwd if isinstance(cwd, str) and cwd else os.environ.get("PWD", os.getcwd())
-    return Path(base) / expanded
 
 
 def upload_slot(endpoint: str, filename: str, mime_type: str, size_bytes: int, digest: str) -> tuple[str, str]:
