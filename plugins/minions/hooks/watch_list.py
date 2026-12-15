@@ -38,6 +38,10 @@ from pathlib import Path
 import watch_state
 
 ENDED_RETENTION_SECONDS = 24 * 60 * 60
+# The computer's progress-line default (D9) for watches that name neither progress nor quiet:
+# "ask" until the user answers and asks the skill to remember.
+PROGRESS_SETTINGS = ("on", "off", "ask")
+DEFAULT_PROGRESS_SETTING = "ask"
 ENDED_REASONS = ("removed", "done", "not_found")
 # A poll answer another session fetched this recently is used instead of fetching again. Below
 # the 60 s poll interval, so the sessions checking a list send about one request a minute.
@@ -69,6 +73,30 @@ def _normalized(data: object) -> dict:
             if isinstance(scope, str) and isinstance(entries, dict)
         }
     return shared
+
+
+def progress_setting() -> str:
+    """The computer's progress-line default (top-level `settings.progress` in watches.json)."""
+    value = (read_shared().get("settings") or {}).get("progress")
+    return value if value in PROGRESS_SETTINGS else DEFAULT_PROGRESS_SETTING
+
+
+def set_progress_setting(value: str, now: float | None = None) -> None:
+    if value not in PROGRESS_SETTINGS:
+        return
+    with update_shared(now) as shared:
+        settings = shared.get("settings") if isinstance(shared.get("settings"), dict) else {}
+        settings["progress"] = value
+        shared["settings"] = settings
+
+
+def progress_enabled(entry: dict) -> bool:
+    """Whether a watch prints progress lines: its own choice (progress / quiet), else the computer's
+    setting, where "ask" (no answer remembered) counts as on, the default the design chose."""
+    choice = entry.get("progress")
+    if isinstance(choice, bool):
+        return choice
+    return progress_setting() != "off"
 
 
 def read_shared() -> dict:
@@ -109,6 +137,9 @@ def add_watches(scope: str, entries: list[dict], cwd: str = "", now: float | Non
             existing = listed.get(key) or {"folders": []}
             if entry.get("title"):
                 existing["title"] = entry["title"]
+            # progress (true) / quiet (false), when this start named one (D9); kept otherwise.
+            if isinstance(entry.get("progress"), bool):
+                existing["progress"] = entry["progress"]
             folders = [folder for folder in existing.get("folders") or [] if isinstance(folder, str)]
             if cwd and not any(same_folder(folder, cwd) for folder in folders):
                 folders.append(cwd)

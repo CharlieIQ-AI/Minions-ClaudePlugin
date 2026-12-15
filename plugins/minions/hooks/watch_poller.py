@@ -97,6 +97,42 @@ def _task_fields(task: dict) -> dict:
     }
 
 
+def _progress_events(entry: dict, task: dict) -> list[str]:
+    """D8: a `progress` line when a watched key changes stage or an agent run finishes.
+
+    The first answer only seeds what this session has seen (lastStatus, lastJobId), so starting a
+    watch prints nothing old. A Minions without `progress` in its answer prints nothing. A quiet
+    watch (entry["progress"] false) still records what it saw, so turning progress on later does
+    not replay the past.
+    """
+    progress = task.get("progress")
+    if not isinstance(progress, dict):
+        return []
+    job = progress.get("job") if isinstance(progress.get("job"), dict) else None
+    status = progress.get("status")
+    job_id = job.get("id") if job else None
+    finished = bool(job and job.get("completedAt"))
+    seen = entry.get("progressSeen")
+    entry["progressSeen"] = True
+    previous_status, previous_job, previous_done = entry.get("lastStatus"), entry.get("lastJobId"), entry.get("lastJobDone")
+    entry["lastStatus"], entry["lastJobId"], entry["lastJobDone"] = status, job_id, finished
+    if not seen or entry.get("progress") is False:
+        return []
+    events: list[str] = []
+    fields = {"key": task.get("key"), "kind": task.get("kind"), "title": task.get("title"), "url": task.get("url")}
+    if status and status != previous_status:
+        events.append(_event("progress", **fields, change="status", status=status, previousStatus=previous_status,
+                             wave=progress.get("wave")))
+    if job and finished and (job_id != previous_job or not previous_done):
+        elapsed = None
+        started, completed = watch_state.parse_time(job.get("startedAt")), watch_state.parse_time(job.get("completedAt"))
+        if started is not None and completed is not None and completed >= started:
+            elapsed = int(completed - started)
+        events.append(_event("progress", **fields, change="run", role=job.get("role"), outcome=job.get("outcome"),
+                             runKey=job.get("key"), elapsedSeconds=elapsed, prUrl=progress.get("prUrl")))
+    return events
+
+
 def follow_list(session_id: str, scope: str) -> list[str]:
     """Bring this session's keys in line with the computer's list; an event for each key that left it.
 
@@ -128,6 +164,8 @@ def follow_list(session_id: str, scope: str) -> list[str]:
         for key, entry in listed.items():
             if key not in keys:
                 keys[key] = {"title": entry.get("title") or "", "state": None, "fingerprint": None, "lastAlertAt": None}
+            # Progress lines follow the list: a watch started progress / quiet anywhere (D9).
+            keys[key]["progress"] = watch_list.progress_enabled(entry)
     return events
 
 
@@ -238,6 +276,7 @@ def _apply_poll(session_id: str, status: int, body: object, current: float, ende
             entry["state"] = new_state
             if task.get("title"):
                 entry["title"] = task["title"]
+            events.extend(_progress_events(entry, task))
         for key in body.get("notFound") or []:
             if key in watched:
                 events.append(_event("not_found", key=key))

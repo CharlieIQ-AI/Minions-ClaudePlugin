@@ -94,6 +94,12 @@ source of truth:
   name. Never pick a required value on the user's behalf. When `stale` is true, say the options may
   be out of date. After creating, read `resolved.customFields` back with the branches, naming any
   value whose `source` is `default`.
+- When the board has a ticket template (`get_board_template` with the board id from
+  `list_tracker_boards`), write the story with the template's sections as `**Heading**` lines, in
+  its order, and fill every `required` one; `create_task` reports an empty required section in
+  `warnings`. The board's default labels (`defaultLabels` on `list_tracker_boards`) go on every
+  ticket; pass `labels` only for the ones the user adds. Changing a board's default labels
+  (`set_board_labels`) or a template (`set_board_template`) needs Edit on the board: ask first.
 - Creation requires an assigned tracker board; `board` shows it. If `board` is null, ask the user to assign one before filing (with `set_repo_board`, using a board id from `list_tracker_boards`), or offer `trackerBoard: "none"` for an internal-only task on an Optional-mode repo. When `trackerBoard` is omitted, the user's Default project decides: if it is Internal, work on such a repo is internal-only and the result carries `trackingNote`; tell the user, and pass `trackerBoard: "board"` if they want a tracker ticket instead.
 
 Do not write repository names, branch names, or organization names into a prompt or example.
@@ -614,6 +620,7 @@ The plugin watches tasks and features and alerts the user when one needs them (R
 - **Offer.** After `create_task`, `adopt_ticket`, `start_task`, `resume_task` or `create_feature`, and at the start of a session in a folder a watch was started from, the plugin adds a note saying whether to ask, to start without asking, or nothing. Follow it: when the user agrees, or the note says to start, run the `minions:watch` skill with the keys the note names. The skill calls `watch_tasks` with `keys`, and with `needToken: true` unless the note says a watch token is held. Report each returned task's or feature's state in one line; for `action`, also handle it as below. `/unwatch <key>` calls `watch_tasks` with `stop: [key]`; `/unwatch` alone or `/unwatch all` calls it with `stop: ["all"]`, which the plugin turns into every watched key. A feature is watched like a task: it needs the user when the feature itself or any of its tasks does, and its `summary` names the task.
 - **Events.** The plugin's monitor sends lines beginning `minions-watch` with a JSON object. They are events, not user messages, and they can arrive while the user is answering something else; finish nothing on their behalf.
   - `needs_action` or `reminder`: call `PushNotification` with one line naming the key and what it needs (for example `DEMO-42 needs your answer: which export format?`). Then call `list_blockers` with the event's `blockerKey` (for a watched feature, the task that needs the user; list_blockers knows the reason only under that key), or with `key` when there is no `blockerKey`, show the blocker's context and its `url`, map it to exactly one action from the Clear blocked work table, and ask for the user's decision. The consent rule applies unchanged: never act on an alert without that decision.
+  - `progress`: print one line and nothing else (no `PushNotification`, no other tool call). `change: "status"` names the key, its new `status` and its `previousStatus` (a feature's also its `wave`); `change: "run"` names the key, the agent `role`, its `outcome` and how long it took (`elapsedSeconds`), and the PR (`prUrl`) when there is one. A watch started with `quiet` (watch_tasks `progress: false`) sends none.
   - `waiting`: one line saying what it waits on. `done` or `not_found`: one line saying the watch for that key ended. `removed_elsewhere`: one line saying the user stopped watching that key in another session, so this one stopped too. No notification for these.
   - `token_expired`: call `watch_tasks` with the open `keys` and `needToken: true` without asking, and say nothing unless it fails.
   - `access_revoked`, `unreachable` and `reachable`: one line each.

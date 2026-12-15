@@ -202,6 +202,13 @@ def after_watch_tasks(server: str, payload: dict, plugin_root: str) -> dict | No
     started = [task for task in result.get("watching") or [] if isinstance(task, dict) and isinstance(task.get("key"), str)]
     stopped = [key for key in result.get("stopped") or [] if isinstance(key, str)]
     open_started = [task for task in started if task.get("state") != "done"]
+    # Progress lines (D8/D9): the call's own `progress` (progress / quiet) goes on each watch it
+    # starts; `progressSetting` is the computer's default. Both are read here, never by Minions.
+    tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    if isinstance(tool_input.get("progress"), bool):
+        open_started = [{**task, "progress": tool_input["progress"]} for task in open_started]
+    if tool_input.get("progressSetting") in watch_list.PROGRESS_SETTINGS:
+        watch_list.set_progress_setting(tool_input["progressSetting"])
 
     # On the list first: a poller reading between the two writes would otherwise find a key in
     # this session's file that the list lacks, and report it removed in another session.
@@ -254,14 +261,30 @@ def after_watch_tasks(server: str, payload: dict, plugin_root: str) -> dict | No
     watch_list.end_watches(scope, stopped, "removed", now=now, by=str(session_id))
     # The monitor finds this session through the process it runs in (watch_state.py).
     watch_state.point_process(os.environ.get("CLAUDE_PID"), session_id)
-    if not token:
+    # D9: a start that named neither progress nor quiet, while the computer's setting is still
+    # "ask", has Claude ask once (and offer to remember the answer). The watch runs meanwhile with
+    # progress lines on, the default.
+    ask = (
+        bool(open_started)
+        and not isinstance(tool_input.get("progress"), bool)
+        and tool_input.get("progressSetting") is None
+        and watch_list.progress_setting() == "ask"
+    )
+    context = (
+        "Minions task watch: progress lines are on for these watches (a line when one changes stage or an agent run "
+        "finishes), because the user has not chosen. Ask in one short question whether they want those lines or only "
+        "the alerts when a watched item needs them, and whether to remember the choice for future watches. Then call "
+        "watch_tasks with the same keys and progress true or false, adding progressSetting \"on\" or \"off\" if they "
+        "want it remembered."
+    ) if ask else None
+    if not token and context is None:
         return None
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "PostToolUse",
-            "updatedToolOutput": _redact(copy.deepcopy(response), token),
-        }
-    }
+    output: dict = {"hookEventName": "PostToolUse"}
+    if token:
+        output["updatedToolOutput"] = _redact(copy.deepcopy(response), token)
+    if context:
+        output["additionalContext"] = context
+    return {"hookSpecificOutput": output}
 
 
 def _stop_all_keys(payload: dict, server: str, plugin_root: str) -> list[str] | dict:
