@@ -28,7 +28,7 @@ safe; any tool that changes work requires the user's decision immediately before
 This rule covers every slash command in `commands/`, including `/spec`, `/why`, `/fix-ci`,
 `/answer`, `/merge`, `/depends`, `/pause`, `/resume`, `/delete`, `/restore`, `/unblock`, and `/bugs`; call a mutating tool
 (`create_task`, `create_task_followup`, `resolve_ci_fix`, `refresh_ci`, `run_ci_fixer`, `accept_failing_check`, `stop_accepting_failing_check`, `retry_pr_responder`, `close_pr_question`, `resolve_pr_feedback`, `answer_clarification`, `accept_recommended_answers`, `merge_task`, `merge_feature`, `rebuild_task_on_destination`, `rebuild_feature_on_destination`, `set_dependency`, `set_wave_auto_merge`, `set_task_owner`, `set_task_destination_branch`, `set_task_source_branch`, `set_task_commit_type`, `set_task_type`, `set_task_live_recording`, `set_task_no_tests`, `set_user_department`,
-`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `remove_draft`, `switch_org`, `dismiss_tracker_sync`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
+`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `remove_draft`, `switch_org`, `dismiss_tracker_sync`, `acknowledge_builder_runaway`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
 
 Task ownership does not limit answering, resolving a handback, resuming, merging, or requesting changes. Whether the user can act comes only from a tool refusal, an item's `action.canAct`, or `get_task.actions[*].reason`; report that reason verbatim. Never infer a restriction from `owner.isYou`.
 
@@ -100,6 +100,10 @@ source of truth:
   `warnings`. The board's default labels (`defaultLabels` on `list_tracker_boards`) go on every
   ticket; pass `labels` only for the ones the user adds. Changing a board's default labels
   (`set_board_labels`) or a template (`set_board_template`) needs Edit on the board: ask first.
+  What Minions writes on a board's tickets as work moves is the board's tracker updates
+  (`trackerUpdates` on `list_tracker_boards`: a preset, or each moment as a new comment, a line in
+  one status comment, or off). Change it with `set_board_tracker_updates` only after the user
+  confirms; it needs Edit on the board. A repository has no setting of its own for this.
 - Creation requires an assigned tracker board; `board` shows it. If `board` is null, ask the user to assign one before filing (with `set_repo_board`, using a board id from `list_tracker_boards`), or offer `trackerBoard: "none"` for an internal-only task on an Optional-mode repo. When `trackerBoard` is omitted, the user's Default project decides: if it is Internal, work on such a repo is internal-only and the result carries `trackingNote`; tell the user, and pass `trackerBoard: "board"` if they want a tracker ticket instead.
 
 Do not write repository names, branch names, or organization names into a prompt or example.
@@ -318,9 +322,11 @@ rather than inventing it.
 ## Investigate before filing
 
 Research is an open-ended, code-aware investigation of a repository: it reads the real code and
-answers with `file:line` citations. It is READ-ONLY — it never changes anything. Use it when the
-user wants to understand how something works, what is and is not covered, or whether a behaviour
-is a bug, and especially when they have no access to the code themselves.
+answers with `file:line` citations. The investigation is READ-ONLY — it never changes repository
+or task content. Use it when the user wants to understand how something works, what is and is not
+covered, or whether a behaviour is a bug, and especially when they have no access to the code
+themselves. `archive_research_thread` only changes whether a thread appears in your own list; it
+does not affect other people's lists.
 
 - `start_research` opens a thread across up to 10 distinct repositories. Pass the question and the
   `repoLabels` to investigate (from `list_repos`), plus `refs` when each repository should be read
@@ -340,7 +346,16 @@ is a bug, and especially when they have no access to the code themselves.
 - `list_research_threads` and `get_research_thread` show the stored `refs` alongside the
   organization's investigations and the tickets each produced. Their `branches` entries show
   the effective branch resolved at creation, and `commitSha` is the commit the latest completed
-  code-aware turn read (null until one has).
+  code-aware turn read (null until one has). The list hides your archived threads by default;
+  pass `archived: "active"`, `"archived"`, or `"all"` to choose which threads to see.
+- `archive_research_thread` takes `{threadId, archived}`: set `archived` to `true` to hide a thread
+  from your default list, or `false` to restore it. This changes only your archive state; other
+  people's lists are unaffected.
+- `set_research_sharing` takes `threadId`, `visibility` (`me`, `people`, or `org`), optional
+  `userIds` / `teamIds`, and optional `acknowledgeRepoAccessGap`. Unless you are an org admin, people
+  must be on your teams and teams must be ones you are on. Only the person who started a thread
+  may change its sharing; gaps in repository access return `repo_access_gap` (`gaps`) or
+  `org_wide_repo_threads` (`repoLabels`) without writing until acknowledged.
 - One turn at a time per thread: `ask_research` returns `in_progress` if one is already running.
 - `set_research_linked_work` adds or removes existing tasks and features on a thread by tracker key.
   Pass `threadId` with `add` and/or `remove` arrays; every added key must be visible to you or the
@@ -429,6 +444,7 @@ Call `list_blockers` and inspect the live task state. If a named ticket is not i
 | Turn plan only on or off before plan approval | `set_task_plan_only` with `planOnly: true` or `false` |
 | One task must wait on one or several others | `set_dependency` (key = the waiting task, `dependsOnJiraKeys` = the full list of tasks it waits on; an empty array clears every blocker; `get_task` `dependencies` lists each blocker with `held`, `inMinions`, `source`) |
 | Tracker mirror out of step (`tracker_sync`) | `dismiss_tracker_sync` — hides the notice only; the fix for the underlying error is the tracker's workflow configuration |
+| Builder runaway warning (`get_task` `builderRunaway`; not a blocker, nothing is stopped) | `acknowledge_builder_runaway` — clears the warning; explain `builderRunaway.message` first. Answering any question on the task also clears it |
 | Acceptance criteria only a person can confirm (`signoff`) | `sign_off_task` — show each line of `signoffAcs` and ask the user to approve or deny. `decision: "approve"` only after they say they checked every one; `decision: "deny"` needs their reason, which sends the task back to Planning as its feedback. `merge_task` is refused until they decide |
 
 For a hand-back, read `handback.recommendedStatus` and `resumeStatuses` from `list_blockers`. Unless the user chooses another resume status, name that destination in the confirmation question (for example, "resume at Ready for Test, building on the human commits?") and pass it as `targetStatus` to `resolve_handback`; report the returned `status` and `statusSource` afterwards.
@@ -634,7 +650,7 @@ Status reporting is read-only. Use the narrowest read needed:
 - Use `get_task` for the current task state and summary. Read `paused`, `owner`, `actions`, and `blocked` from its result rather than inferring them from `status`; report a paused task as paused first and never as simply done or in progress. When `get_task.ci` is failing or pending, report its failing checks, commit, and run URL and say the code host blocks the merge until CI passes; when `blocked.type` is `ci_failed`, report that blocker too. Do not imply that auto-fix is enabled. When `blocked.ciFix` is present, report its failing checks, commit, count versus threshold, run URL, and the Approve auto-fix / Leave as-is choice. Include `urls.minions` whenever you report the task. Report an unavailable action with its `reason` verbatim instead of attempting it, and request `includeBuildPlan` only when the user asks about the plan.
 - Use `list_my_tasks` row `url` when reporting a task from that list.
 - Use `get_task_activity` for the lifecycle and action history.
-- Use `get_test_runs` for recorded test-container commands and their output; pass `jobId` when inspecting one run.
+- Use `get_test_runs` for a task's test results: `runs` holds every test command the agents and the pipeline ran (counts, files, failing tests, commit, and `partial` when the output was cut short); `records` keeps the test-container commands and their output; pass `jobId` when inspecting one run.
 - Use `get_live_env_runs` for every live-environment start, newest first; pass `runId` when you need that start's full stored log. An inaccessible task or unknown run is not found.
 - Use `get_job_log` **or** `get_task_comments` only when a run failed and its details are needed.
 
