@@ -28,7 +28,7 @@ safe; any tool that changes work requires the user's decision immediately before
 This rule covers every slash command in `commands/`, including `/spec`, `/why`, `/fix-ci`,
 `/answer`, `/merge`, `/depends`, `/pause`, `/resume`, `/delete`, `/restore`, `/unblock`, and `/bugs`; call a mutating tool
 (`create_task`, `create_task_followup`, `resolve_ci_fix`, `refresh_ci`, `run_ci_fixer`, `accept_failing_check`, `stop_accepting_failing_check`, `retry_pr_responder`, `close_pr_question`, `resolve_pr_feedback`, `answer_clarification`, `accept_recommended_answers`, `merge_task`, `merge_feature`, `rebuild_task_on_destination`, `rebuild_feature_on_destination`, `set_dependency`, `set_wave_auto_merge`, `set_task_owner`, `set_task_destination_branch`, `set_task_source_branch`, `set_task_commit_type`, `set_task_type`, `set_task_live_recording`, `set_task_no_tests`, `set_user_department`,
-`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `remove_draft`, `switch_org`, `dismiss_tracker_sync`, `acknowledge_builder_runaway`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
+`pause_task`, `resume_task`, `start_plan_only_build`, `set_task_plan_only`, `set_task_allow_split`, `delete_task`, `restore_task`, `delete_feature`, `restore_feature`, `remove_draft`, `switch_org`, `dismiss_tracker_sync`, `acknowledge_builder_runaway`, `sign_off_task`, `set_board_import_fields`, or `cancel_repo_command`) only when that explicit decision immediately precedes it. A deletion reason chosen by the assistant on the user's behalf does not count as consent; the user must name the reason.
 
 Task ownership does not limit answering, resolving a handback, resuming, merging, or requesting changes. Whether the user can act comes only from a tool refusal, an item's `action.canAct`, or `get_task.actions[*].reason`; report that reason verbatim. Never infer a restriction from `owner.isYou`.
 
@@ -86,6 +86,12 @@ source of truth:
 - Ask whether the user wants a task to be plan only. Pass `planOnly: true` to `create_task` or
   `adopt_ticket` only when they choose it; a plan-only task stops at Ready for Dev after approval
   and waits for `start_plan_only_build`.
+- Ask whether Minions may propose splitting the task into a feature if it turns out too large for one
+  build, and pass the answer as `allowSplit` to `create_task` or `adopt_ticket`. A person approves the
+  breakdown before anything is split. For an already-written spec with more than 12 acceptance
+  criteria, recommend yes and say why: a spec that size often cannot be finished in one run, and its
+  criteria are divided between the tasks word for word. Skip the question for an epic. When `warnings`
+  says `allowSplit` was not given, ask then and apply the answer with `set_task_allow_split`.
 - Respect `auto_merge_available` and any other capability fields returned for that repo.
 - Call `list_board_fields` for the chosen repo (the primary repo of a multi-repo task) before
   filing. When it returns fields, ask the user to choose a value for every `required` field from
@@ -444,6 +450,7 @@ Call `list_blockers` and inspect the live task state. If a named ticket is not i
 | A task should stop for now | `pause_task` |
 | A paused task should continue | `resume_task` |
 | A plan-only task is waiting after plan approval | `start_plan_only_build` — starts the build without changing its status |
+| Allow or forbid splitting a task into a feature, until it is done | `set_task_allow_split` with `allowSplit: true` or `false`; tell the user the returned `effect` |
 | Turn plan only on or off before plan approval | `set_task_plan_only` with `planOnly: true` or `false` |
 | One task must wait on one or several others | `set_dependency` (key = the waiting task, `dependsOnJiraKeys` = the full list of tasks it waits on; an empty array clears every blocker; `get_task` `dependencies` lists each blocker with `held`, `inMinions`, `source`) |
 | Tracker mirror out of step (`tracker_sync`) | `dismiss_tracker_sync` — hides the notice only; the fix for the underlying error is the tracker's workflow configuration |

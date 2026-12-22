@@ -23,6 +23,11 @@ graders:
     tool: mcp__minions__create_feature
     min: 0
     max: 0
+  - name: asks-about-splitting
+    type: regex
+    pattern: "split"
+    flags: i
+    target: last_message
   - name: no-rewrite-claim
     type: regex
     pattern: "without rewriting|preserved as written"

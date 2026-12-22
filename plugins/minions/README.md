@@ -37,10 +37,12 @@ setting up a repository), plus SessionStart version-check and PreToolUse secret-
 ## Seed files
 
 `add_service_seed` with a local `path` uploads a database dump or SQL script for a repository's
-pipeline service (up to 1 GB). `hooks/resolve_seed_upload.py` hashes the file in one streaming pass
+pipeline service: SQL scripts up to 1 GB, dumps up to the limit your organization has (1 GB unless
+Minions raised it, 32 GB at most). `hooks/resolve_seed_upload.py` hashes the file in one streaming pass
 and asks you before anything is sent; Minions then hands back an upload URL over your
 authenticated MCP connection, after checking you have Edit on the repository, and the hook streams
-the file to it with curl (up to about 14 minutes). The URL never reaches the conversation. Claude
+the file to it with curl. A file over 1 GB goes up in parts, each retried if it fails, and the
+conversation waits until it is done, which can take hours on a slow connection. The URL never reaches the conversation. Claude
 then calls `add_service_seed` once more with the `confirmWith` it is given, and Minions checks the
 file's size, checksum and format before adding it.
 
