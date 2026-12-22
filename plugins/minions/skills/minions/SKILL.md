@@ -330,12 +330,15 @@ does not affect other people's lists.
 
 - `start_research` opens a thread across up to 10 distinct repositories. Pass the question and the
   `repoLabels` to investigate (from `list_repos`), plus `refs` when each repository should be read
-  at a chosen branch (`{repoLabel: branch}`). `ref` is the primary repository's compatibility
-  shorthand; do not pass both `ref` and `refs`. `ref` and `refs` carry only branch overrides, so
-  null means the repository's default branch; `branches` reports the effective branch per
-  repository resolved at creation, and `commitSha` reports the commit the latest completed
-  code-aware turn read, null until one has. `ask_research` adds a follow-up or redirects it;
-  the whole thread and its stored `refs` are carried into each answer.
+  at a chosen branch (`{repoLabel: branch}`). Its optional `persona` defaults to `general` for
+  open-ended questions about the code; choose `ticket` to investigate a ticket by checking each of
+  its claims against the code. The persona is fixed when the thread starts, and `start_research`,
+  `get_research_thread` and `list_research_threads` return it. `ref` is the primary repository's
+  compatibility shorthand; do not pass both `ref` and `refs`. `ref` and `refs` carry only branch
+  overrides, so null means the repository's default branch; `branches` reports the effective
+  branch per repository resolved at creation, and `commitSha` reports the commit the latest
+  completed code-aware turn read, null until one has. `ask_research` adds a follow-up or redirects
+  it; the whole thread and its stored `refs` are carried into each answer.
 - **Answers are not instant and this is normal.** Both tools return as soon as the question is
   recorded, with `state: "running"`. Poll `get_research_thread` until `state` is `"idle"` and a new
   assistant message is present. A code-aware turn commonly takes 20-150 seconds, longer on the
@@ -452,7 +455,7 @@ For a hand-back, read `handback.recommendedStatus` and `resumeStatuses` from `li
 A Merge Problem is not solved by repeatedly calling `merge_task`: inspect the cause, have it fixed,
 then merge. A `ci_failed` blocker means the provider's live pull-request checks are failing: report
 its `get_task.ci` check names, commit, and run URL, then call `refresh_ci` to re-read the state.
-After the user confirms, call `accept_failing_check` with the failing check name and a reason to record a manual acceptance, or call `run_ci_fixer` to start a fixer against the stored failing run. For a multi-repo task, pass the selected `repoLabel`; the code host's required checks still block the merge. If the user wants an accepted check to count as failing again, ask for confirmation and call `stop_accepting_failing_check`.
+After the user confirms, call `accept_failing_check` with the failing check name and a reason to record a manual acceptance, or call `run_ci_fixer` to start a fixer against the stored failing run. For a multi-repo task, pass the selected `repoLabel`; the code host's required checks still block the merge. If the same check keeps failing on the repository for a reason nobody will fix, offer `allowOnRepo: true`, which stops it holding every task there (repository Edit level), and ask about it separately. If the user wants an accepted check to count as failing again, ask for confirmation and call `stop_accepting_failing_check`.
 It is visible even when CI auto-fix is disabled, and `resolve_ci_fix` does not apply
 unless the blocker is specifically `ci_confirm` or a CI auto-fix stuck blocker (`action: retry`). For parked states not represented by one of those actions, use the web application;
 the remaining resolution steps are web-app actions, not substitute MCP calls. Do not call an action
@@ -522,6 +525,10 @@ A repository can also be set to act only on comments that mention @minions, or t
 accounts (`set_repo_settings` `prRespondMode` and `prIgnoredAuthors`, repository Edit level;
 `get_repo_setup` shows both). Ask before changing either. The repository's settings page lists the
 keywords under Automation, right after those two settings.
+
+`set_repo_settings` `ciAllowedFailingChecks` lists the CI checks, by exact name, that may fail on a
+repository without holding a task or starting the CI fixer; it replaces the whole list, so read
+`get_repo_setup` first. Ask before changing it.
 
 ### Create a follow-up from finished work
 
