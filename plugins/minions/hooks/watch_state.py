@@ -15,6 +15,9 @@ has shown and the token its poller uses:
       "notices": {"tokenExpired": false, "accessRevoked": false, "unreachable": false}
     }
 
+`desktop` (whether notifications reach the user's screen, notify.where) and `desktopEnv` (what Linux
+needs to find it) are recorded by the hook, which has the terminal's environment.
+
 `reminderMinutes` is copied from the plugin setting when a watch starts, because a monitor is not
 given the plugin's settings; a changed setting applies from the next watch_tasks call.
 
@@ -25,7 +28,7 @@ the watch to the new id and updates this pointer, and the poller follows it.
 
 `pid-<CLAUDE_PID>.running` holds the process id of the poller running for that Claude Code
 process. Claude Code starts the monitor only when the minions:watch skill first runs in a session
-(monitors/monitors.json), so the hooks let a watch start only while this names a live poller: a
+(monitors/monitors.json), and in some apps never (check_command), so the hooks let a watch start only while this names a live poller: a
 watch nothing polls would never alert. A fresh start deletes the one an earlier process with the
 same id left, and a poller deletes its own when its process ends: both ids can be reused, so a
 leftover could otherwise name an unrelated live process.
@@ -40,6 +43,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -52,6 +56,8 @@ POINTER_SLACK_SECONDS = 60.0
 # Claude Code starts the monitor some seconds after the minions:watch skill runs (up to about
 # 9 s seen on Windows): how long the hooks wait for it before saying no monitor is running.
 MONITOR_START_SECONDS = 20.0
+# The poller's flag for running as Claude's own background command: end at the first event.
+UNTIL_EVENT = "--until-event"
 STATE_RETENTION_SECONDS = 7 * 24 * 60 * 60
 # The computer's watch list (watch_list.py), which pruning must never delete.
 SHARED_FILE = "watches.json"
@@ -142,7 +148,8 @@ def carry_over(from_session: str, to_session: str) -> None:
             for key, entry in source["keys"].items():
                 state["keys"].setdefault(key, entry)
             if not token_valid(state):
-                for field in ("endpoint", "orgId", "pollPath", "pollIntervalSeconds", "token", "expiresAt", "reminderMinutes"):
+                for field in ("endpoint", "orgId", "pollPath", "pollIntervalSeconds", "token", "expiresAt", "reminderMinutes",
+                              "desktop", "desktopEnv"):
                     if field in source:
                         state[field] = source[field]
                 state["notices"] = source["notices"]
@@ -195,6 +202,26 @@ def monitor_running(pid: object) -> bool:
     except OSError:
         return False
     return bool(_PID.match(poller)) and process_alive(poller)
+
+
+def other_poller_running(pid: object) -> bool:
+    """Whether a poller other than this process is running for the Claude Code process `pid`."""
+    path = monitor_running_path(pid)
+    try:
+        poller = path.read_text(encoding="utf-8").strip() if path else ""
+    except OSError:
+        return False
+    return poller != str(os.getpid()) and bool(_PID.match(poller)) and process_alive(poller)
+
+
+def check_command(plugin_root: str) -> str:
+    """The shell command Claude runs in the background where Claude Code starts no plugin monitor.
+
+    Absolute paths, because a command Claude runs is given none of the plugin's variables.
+    """
+    script = f"{plugin_root}/hooks/watch-poller.sh".replace("\\", "/")
+    data = str(data_dir().parent).replace("\\", "/")
+    return " ".join(["bash", shlex.quote(script), shlex.quote(data), UNTIL_EVENT])
 
 
 def monitor_running_or_starting(

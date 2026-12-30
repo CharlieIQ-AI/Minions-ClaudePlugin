@@ -50,14 +50,20 @@ file's size, checksum and format before adding it.
 
 The plugin can watch the tasks and features you hand off and tell you the moment one needs you:
 a question to answer, a blocker, a CI auto-fix to decide, a handback or PR feedback, a sign-off,
-CI failing at review, a task paused too long, or work ready for you to merge. When one does,
-Claude sends a desktop notification (skipped while you are at the terminal), shows what it needs
-with its full context, and offers the action. Nothing is changed without your answer.
+CI failing at review, a task paused too long, or work ready for you to merge. When one does, the
+plugin raises a desktop notification, and Claude shows what it needs with its full context and
+offers the action. Nothing is changed without your answer.
 
 **Nothing runs until you watch something.** The background monitor that checks watches starts in
 a session only when you watch a task there (the `minions:watch` skill, `/watch`), so a session
 that never watches anything runs nothing.
 
+- **In the Claude Code desktop app** the plugin's monitor does not start, because the app starts no
+  plugin monitors. Claude runs the same check as a background command instead. It appears among the
+  session's background tasks, ends each time there is something to tell you, and Claude starts it
+  again. Claude Code may ask you to allow the command (`watch-poller.sh … --until-event`); allow it for
+  good, or it asks each time. While nothing changes it costs nothing. If you stop it, the session stops
+  checking until you run `/watch` again.
 - **Starting.** After you create, adopt, start or resume a task, or create a feature, Claude asks
   whether to watch it. `/watch [ticket key …]` starts one any time. A watched feature alerts when
   the feature itself, or any of its tasks, needs you. A watch ends on its own when the task or
@@ -76,14 +82,34 @@ that never watches anything runs nothing.
   works). **Watch reminder (minutes)** repeats the alert while the same thing still needs you,
   every 60 minutes by default; `0` turns reminders off. A session keeps the reminder setting it
   started watching with.
-- **Also reported, without a notification:** a watched task now waiting on another task, and a
-  watch finishing or being stopped in another session.
+- **Desktop notifications.** On by default: a watched item needs you, its PR is ready for review,
+  and it merged or is done. Off by default: an agent run failed, and every stage change. Choose with
+  `/minions:watch settings`, or directly, for example `/minions:watch settings notify failed on`.
+  The choice is this computer's and applies in every session; a `quiet` watch still notifies. With
+  several sessions open you get one notification for each event. Starting a watch sends a test
+  notification, so you know they work.
+  - **Windows and WSL:** shown as Minions, with an Open in Minions button. The plugin adds one
+    registry entry for your user (`HKCU\Software\Classes\AppUserModelId\Minions.ClaudeCode`), which
+    is what gives them that name.
+  - **macOS:** shown as Script Editor. Allow it under System Settings → Notifications. Clicking one
+    does not open the task.
+  - **Linux:** needs `notify-send` (`libnotify-bin` on Debian and Ubuntu, `libnotify` on Fedora and
+    Arch).
+  - **Over SSH, in a dev container or in Codespaces** they cannot reach your desktop, and Claude says
+    so when the watch starts. Run the watch in Claude Code on your own computer, or turn on desktop
+    notifications in your Minions profile.
+  - **To turn all of them off on a computer,** set `MINIONS_DESKTOP_NOTIFICATIONS=off` in the
+    environment Claude Code starts with. A watch already running picks it up when it is started
+    again.
+- **Needs Python 3.8 or newer.** Without it a watch is refused, and Claude says why.
+- **Reported in the terminal only:** a watched task now waiting on another task, and a watch being
+  stopped in another session.
 - **How it works.** The watch list is `watch/watches.json` in the plugin's data folder, one list
   per Minions server and organization. The monitor (`monitors/monitors.json`,
   `hooks/watch_poller.py`; `"when": "on-skill-invoke:minions:watch"`) reads it once a minute,
   asks Minions about the watched tasks, and prints only when one changes in a way that matters, so
   a quiet watch costs nothing and an empty list costs no request. Sessions checking the same list
-  share one answer (`watch/poll-*.json`), so they send about one request a minute between them. Each session uses its own
+  share one answer (`watch/poll-*.json`) and one record of what was notified (`watch/notified.json`), so they send about one request a minute between them. Each session uses its own
   read-only watch token from the `watch_tasks` tool, valid 12 hours and accepted only by
   `GET /api/mcp/watch`; the plugin keeps it in `watch/<session id>.json`, out of the conversation,
   and asks for a new one when it expires. Once started, the monitor runs until its Claude Code
@@ -94,8 +120,7 @@ that never watches anything runs nothing.
   Watches on another computer are separate. The list and the shared answer assume one Minions
   account per computer user: two accounts in the same organization signed in from one computer
   user share one list, and a session can show task titles and summaries fetched with the other
-  account's token. Desktop notifications are not available on Bedrock,
-  Vertex or Foundry; the watch still reports in the terminal there.
+  account's token.
 
 ## Install from the marketplace
 

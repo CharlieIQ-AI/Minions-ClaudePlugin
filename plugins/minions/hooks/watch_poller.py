@@ -7,6 +7,10 @@ that matters. Each printed line reaches Claude as an event; the plugin skill say
 each. Nothing is printed while nothing changes, so a quiet watch costs no model turns, and an empty
 list costs no request.
 
+It also raises the desktop notifications (watch_notify.py), one per event however many sessions are
+polling. `desktop` on needs_action and reminder says how that went: sent, off (the user turned them
+off) or failed (Claude alerts the user itself).
+
 Lines are `minions-watch <json>`, with "event" one of:
   needs_action      a watched task entered a state that needs the user, or its reason changed
   reminder          still needs the user, reminderMinutes after the last alert
@@ -29,6 +33,12 @@ Claude Code starts the monitor only when the minions:watch skill first runs in a
 watches a task. From then it polls until its Claude Code process ends, and never exits early: a
 monitor that exits is reported to Claude. It keeps watch_state.mark_monitor_running current, and
 the hooks let a watch start only while it does.
+
+Claude Code starts no plugin monitor in sessions an app hosts, such as its desktop app. There
+Claude runs this poller as a background command with --until-event (watch_state.check_command):
+Claude is only told about such a command when it ends, so it ends at the first poll with something
+to say. Its last line is then
+  check_ended       restart true: run `command` again; restart false: do not
 """
 
 from __future__ import annotations
@@ -46,6 +56,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import watch_list  # noqa: E402
+import watch_notify  # noqa: E402
 import watch_state  # noqa: E402
 
 DEFAULT_INTERVAL_SECONDS = 60
@@ -209,14 +220,48 @@ def poll_once(session_id: str, fetch: Fetch = http_fetch, now: float | None = No
     # the other sessions say why (follow_list) instead of only that they are gone. Only this
     # session's own list: a bare key can name a task in another org too.
     ended: dict[str, dict[str, str]] = {"done": {}, "not_found": {}}
-    events.extend(_apply_poll(session_id, status, body, current, ended))
+    changes = _Changes()
+    lines = _apply_poll(session_id, status, body, current, ended, changes)
     for reason, summaries in ended.items():
         watch_list.end_watches(scope, list(summaries), reason, summaries, now=current)
+    # Sending can take seconds, so it happens after this session's file is written and unlocked.
+    outcomes = _notify(scope, changes, snapshot, current)
+    events.extend(line if isinstance(line, str) else _event(line[0], **line[1], desktop=outcomes.get(line[1]["key"])) for line in lines)
     return events
 
 
-def _apply_poll(session_id: str, status: int, body: object, current: float, ended: dict[str, dict[str, str]]) -> list[str]:
-    events: list[str] = []
+class _Changes:
+    """What one poll found to notify about: alerts by key, and the keys whose blocker cleared."""
+
+    def __init__(self) -> None:
+        self.alerts: dict[str, list[dict]] = {}
+        self.cleared: list[str] = []
+
+    def add(self, key: str, *alerts: dict | None) -> None:
+        self.alerts.setdefault(key, []).extend(alert for alert in alerts if alert)
+
+
+def _notify(scope: str, changes: _Changes, state: dict, current: float) -> dict[str, str | None]:
+    """A failure here must not lose the lines Claude reads, so each key is on its own."""
+    outcomes: dict[str, str | None] = {}
+    for key in changes.cleared:
+        try:
+            watch_notify.cleared(scope, key, current)
+        except Exception as error:  # noqa: BLE001
+            print(f"minions-watch could not clear a notification: {error}", file=sys.stderr, flush=True)
+    for key, alerts in changes.alerts.items():
+        try:
+            outcomes[key] = watch_notify.deliver(scope, key, alerts, state, current) if alerts else None
+        except Exception as error:  # noqa: BLE001
+            outcomes[key] = "failed"
+            print(f"minions-watch could not notify: {error}", file=sys.stderr, flush=True)
+    return outcomes
+
+
+def _apply_poll(session_id: str, status: int, body: object, current: float, ended: dict[str, dict[str, str]],
+                changes: _Changes) -> list[str | tuple[str, dict]]:
+    """The event lines; a needs_action or reminder one is (name, fields) until it is known how notifying went."""
+    events: list[str | tuple[str, dict]] = []
     with watch_state.update_state(session_id) as state:
         notices = state["notices"]
         if status == 401:
@@ -257,25 +302,31 @@ def _apply_poll(session_id: str, status: int, body: object, current: float, ende
             fingerprint = task.get("fingerprint")
             if new_state == "done":
                 events.append(_event("done", **_task_fields(task)))
+                changes.add(key, watch_notify.done_alert(task), *watch_notify.progress_alerts(entry, task))
                 watched.pop(key, None)
                 ended["done"][key] = str(task.get("summary") or "")
                 continue
             if new_state == "action":
                 if fingerprint != entry.get("fingerprint") or entry.get("state") != "action":
-                    events.append(_event("needs_action", **_task_fields(task)))
+                    events.append(("needs_action", _task_fields(task)))
+                    changes.add(key, watch_notify.needs_you_alert(task))
                     entry["lastAlertAt"] = current
                 elif reminder_seconds > 0 and current - float(entry.get("lastAlertAt") or current) >= reminder_seconds:
-                    events.append(_event("reminder", **_task_fields(task)))
+                    events.append(("reminder", _task_fields(task)))
+                    changes.add(key, watch_notify.needs_you_alert(task, reminder_seconds))
                     entry["lastAlertAt"] = current
                 entry["fingerprint"] = fingerprint
             else:
                 if new_state == "waiting" and entry.get("state") != "waiting":
                     events.append(_event("waiting", **_task_fields(task)))
                 # Cleared: the same blocker coming back later is a new alert.
+                if entry.get("fingerprint") is not None:
+                    changes.cleared.append(key)
                 entry["fingerprint"] = None
             entry["state"] = new_state
             if task.get("title"):
                 entry["title"] = task["title"]
+            changes.add(key, *watch_notify.progress_alerts(entry, task))
             events.extend(_progress_events(entry, task))
         for key in body.get("notFound") or []:
             if key in watched:
@@ -293,6 +344,16 @@ def interval(session_id: str) -> int:
     except (TypeError, ValueError):
         seconds = DEFAULT_INTERVAL_SECONDS
     return max(MIN_INTERVAL_SECONDS, seconds)
+
+
+def _check_ended(restart: bool, reason: str) -> str:
+    command = watch_state.check_command(str(Path(__file__).resolve().parent.parent)) if restart else None
+    return _event("check_ended", restart=restart, reason=reason, command=command)
+
+
+def _open_keys(session_id: str) -> list[str]:
+    path = watch_state.state_path(session_id)
+    return watch_state.open_keys((watch_state.read_state(path) if path else None) or {})
 
 
 def main(
@@ -317,21 +378,39 @@ def main(
         # Without the process id it can neither find its session nor tell when the session ends.
         print("minions-watch: no Claude Code process id; not watching", file=sys.stderr, flush=True)
         return 0
+    until_event = watch_state.UNTIL_EVENT in argv[2:]
+    watched_some = False
     done = 0
     while polls is None or done < polls:
         if not alive(pid):
             watch_state.clear_monitor_running(pid, poller=str(os.getpid()))
             return 0
         done += 1
+        if until_event and watch_state.other_poller_running(pid):
+            print(_check_ended(False, "This session's watches are already being checked. Nothing to do."), flush=True)
+            return 0
         # Rewritten every poll, so a week-long session's marker is never pruned as old.
         watch_state.mark_monitor_running(pid)
         # The process's current session, which /clear or /resume may have changed since start.
         session_id = watch_state.current_session(pid, started_as, not_before=started_at)
+        lines: list[str] = []
         try:
-            for line in poll_once(session_id, fetch):
+            lines = poll_once(session_id, fetch)
+            for line in lines:
                 print(line, flush=True)
         except Exception as error:  # noqa: BLE001 - one bad poll must not end the watch
             print(f"minions-watch poll failed: {error}", file=sys.stderr, flush=True)
+        if until_event:
+            # It starts just before the first watch_tasks call, so an empty list ends it only once
+            # there has been something on it.
+            watching = bool(_open_keys(session_id))
+            watched_some = watched_some or watching
+            if lines or (watched_some and not watching):
+                watch_state.clear_monitor_running(pid, poller=str(os.getpid()))
+                print(_check_ended(True, "Nothing is checking the remaining watches until the command runs again. Run it "
+                                         "first, in the background, then handle the lines above.") if watching
+                      else _check_ended(False, "This session has no watches left. Do not run the command again."), flush=True)
+                return 0
         sleep(interval(session_id))
     return 0
 

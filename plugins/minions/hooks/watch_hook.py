@@ -4,7 +4,8 @@ Nothing runs until someone watches something: Claude Code starts the watch monit
 minions:watch skill first runs in a session (monitors/monitors.json). So every offer here tells
 Claude to run that skill, never to call watch_tasks directly, and a watch_tasks call that starts a
 watch is refused while no monitor is running for this process (watch_state.monitor_running,
-waiting for one that is still starting): a watch nothing polls would never alert.
+waiting for one that is still starting): a watch nothing polls would never alert. Some apps never
+start one; the refusal then gives Claude the command to run instead (_monitor_not_running).
 
 The watch list is the computer's, shared by every session (watch_list.py → watches.json), one
 list per Minions endpoint and org.
@@ -40,7 +41,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import notify  # noqa: E402
 import watch_list  # noqa: E402
+import watch_notify  # noqa: E402
 import watch_state  # noqa: E402
 from minions_endpoint import discover_endpoint  # noqa: E402
 
@@ -53,9 +56,9 @@ MAX_WATCHES = 25
 STOP_ALL = "all"
 _TOOL = re.compile(r"^mcp__(?P<server>.*minions.*)__(?P<tool>[a-z_]+)$")
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-MONITOR_NOT_RUNNING_REASON = (
-    "No watch monitor is running in this session, so nothing would check the task or alert the user. "
-    "Run the minions:watch skill (it starts the monitor), then call watch_tasks again."
+NO_PROCESS_REASON = (
+    "Nothing is being watched. This version of Claude Code does not tell the plugin which process it runs in, "
+    "so the watch cannot start. Tell the user to update Claude Code and try again. Do not retry."
 )
 NOTHING_WATCHED_REASON = "Nothing is being watched on this computer. Tell the user so in one line."
 SEVERAL_ORGS_REASON = (
@@ -113,6 +116,27 @@ def _context(event: str, text: str, extra: dict | None = None) -> dict:
 
 def _deny(reason: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
+def _monitor_not_running(plugin_root: str) -> dict:
+    """Refuse a watch nothing would poll, and say how to get one polling.
+
+    Claude Code starts plugin monitors in a terminal but not in sessions an app hosts, such as its
+    desktop app, and says nothing about it. There Claude runs the same poller as a background
+    command, which ends when it has something to report.
+    """
+    if watch_state.monitor_running_path(os.environ.get("CLAUDE_PID")) is None:
+        return _deny(NO_PROCESS_REASON)
+    return _deny(
+        "No watch monitor is running in this session, so nothing would check the task or alert the user.\n"
+        "Run the minions:watch skill (it starts the monitor), then call watch_tasks again.\n"
+        "If that skill has already run in this session, this app does not start plugin monitors (the Claude Code "
+        "desktop app does not). Then run this command with the Bash tool and run_in_background true, exactly as "
+        "written, and call watch_tasks again:\n"
+        f"{watch_state.check_command(plugin_root)}\n"
+        "It checks once a minute and ends when there is something to report. When it ends, read its output and "
+        "follow its last line. The Minions skill's Watch tasks section has the details."
+    )
 
 
 def _task_key(tool: str, payload: dict) -> str | None:
@@ -192,6 +216,7 @@ def after_watch_tasks(server: str, payload: dict, plugin_root: str) -> dict | No
     result = _find(response, "watching")
     if result is None:
         return None
+    before = watch_list.all_keys()
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
     endpoint = _endpoint(server, cwd, plugin_root)
     # A Minions older than interface 1.168 returns no orgId: its watches share one list per endpoint.
@@ -209,6 +234,8 @@ def after_watch_tasks(server: str, payload: dict, plugin_root: str) -> dict | No
         open_started = [{**task, "progress": tool_input["progress"]} for task in open_started]
     if tool_input.get("progressSetting") in watch_list.PROGRESS_SETTINGS:
         watch_list.set_progress_setting(tool_input["progressSetting"])
+    if isinstance(tool_input.get("notify"), dict):
+        watch_notify.set_choices(tool_input["notify"])
 
     # On the list first: a poller reading between the two writes would otherwise find a key in
     # this session's file that the list lacks, and report it removed in another session.
@@ -228,6 +255,8 @@ def after_watch_tasks(server: str, payload: dict, plugin_root: str) -> dict | No
         state["endpoint"] = endpoint
         state["orgId"] = org_id
         state["reminderMinutes"] = watch_state.configured_reminder_minutes()
+        state["desktop"] = notify.where()
+        state["desktopEnv"] = notify.desktop_variables()
         if isinstance(result.get("pollPath"), str) and result["pollPath"].startswith("/api/"):
             state["pollPath"] = result["pollPath"]
         if isinstance(result.get("pollIntervalSeconds"), int):
@@ -252,8 +281,16 @@ def after_watch_tasks(server: str, payload: dict, plugin_root: str) -> dict | No
                 "fingerprint": task.get("fingerprint"),
                 "lastAlertAt": now if task.get("state") == "action" else previous.get("lastAlertAt"),
             }
+            # A fresh token on a running watch must not forget what was already seen.
+            if previous.get("notifySeen") is not None:
+                keys[task["key"]]["notifySeen"] = previous["notifySeen"]
         for key in stopped:
             keys.pop(key, None)
+
+    # Shown here already, so another session does not notify about it either.
+    for task in started:
+        if scope is not None and task.get("state") == "action":
+            watch_notify.shown_here(scope, task, now)
 
     # Off the list last, for the same reason: this session's file no longer names them.
     finished = {task["key"]: str(task.get("summary") or "") for task in started if task.get("state") == "done"}
@@ -277,6 +314,13 @@ def after_watch_tasks(server: str, payload: dict, plugin_root: str) -> dict | No
         "watch_tasks with the same keys and progress true or false, adding progressSetting \"on\" or \"off\" if they "
         "want it remembered."
     ) if ask else None
+    # Only for a key the computer was not watching: another session joining in, or a fresh token,
+    # is not a new watch.
+    new = [task["key"] for task in open_started if task["key"] not in before]
+    notes = [watch_notify.start_note(new, _session_state(session_id), endpoint) if new else "", context or ""]
+    if isinstance(tool_input.get("notify"), dict):
+        notes.append(f"Minions desktop notifications on this computer: {watch_notify.describe_choices()}.")
+    context = "\n\n".join(note for note in notes if note) or None
     if not token and context is None:
         return None
     output: dict = {"hookEventName": "PostToolUse"}
@@ -333,7 +377,7 @@ def before_watch_tasks(payload: dict, server: str = "", plugin_root: str = "") -
                 "Tell the user, and ask which to stop watching first (/unwatch)."
             )
         if not watch_state.monitor_running_or_starting(os.environ.get("CLAUDE_PID")):
-            return _deny(MONITOR_NOT_RUNNING_REASON)
+            return _monitor_not_running(plugin_root)
 
     if updated is None:
         return None
